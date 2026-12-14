@@ -365,6 +365,7 @@ void usage()
     printf("	-q: quiet (print statistics only)\n");
 #ifdef MULTITHREADED
     printf("    -N <n>: use <n> threads for benchmarks\n");
+#endif
 #ifdef NUMA
     printf("	-a <node>: allocate source array on NUMA node\n");
     printf("	-b <node>: allocate target array on NUMA node\n");
