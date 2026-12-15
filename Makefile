@@ -1,11 +1,14 @@
 EXTRA_CFLAGS =
 EXTRA_LIBS =
 
+type ?= int64_t
 native ?= 1
 pthread ?= 0
 numa ?= 0
 avx512 ?= 0
 debug ?= 0
+
+EXTRA_CFLAGS += -DTYPE_${type} -DT=${type}
 
 ifeq (${native}, 1)
 	EXTRA_CFLAGS += -march=native

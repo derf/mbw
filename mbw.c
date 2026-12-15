@@ -29,6 +29,9 @@
 #include <numa.h>
 #endif
 
+#define XSTR(x) STR(x)
+#define STR(x) #x
+
 /* how many runs to average by default */
 #define DEFAULT_NR_LOOPS 40
 
@@ -48,6 +51,12 @@
 
 /* version number */
 #define VERSION "1.5+smaug"
+
+#ifdef HAVE_AVX512
+#ifndef TYPE_int64_t
+#error avx512=1 requires type=int64_t
+#endif
+#endif
 
 /*
  * MBW memory bandwidth benchmark
@@ -78,16 +87,16 @@ pthread_t *threads;
 sem_t start_sem, stop_sem, sync_sem;
 #endif
 
-long *arr_a = NULL;
-long *arr_b = NULL; /* the two arrays to be copied from/to */
+T *arr_a = NULL;
+T *arr_b = NULL; /* the two arrays to be copied from/to */
 unsigned long long arr_size=0; /* array size (elements in array) */
 unsigned int test_type;
 /* fixed memcpy block size for -t2 */
 unsigned long long block_size=DEFAULT_BLOCK_SIZE;
 
 int sanity_check = 0;
-long arr_a_sum = 0;
-long *partial_sum;
+long long arr_a_sum = 0;
+long long *partial_sum;
 
 #ifdef NUMA
 void* mp_pages[1];
@@ -380,19 +389,19 @@ void usage()
 
 /* allocate a test array and fill it with data
  * so as to force Linux to _really_ allocate it */
-long *make_array(long *sum)
+T *make_array(long long *sum)
 {
     unsigned long long t;
-    unsigned int long_size=sizeof(long);
-    long *a;
+    unsigned int elem_size=sizeof(T);
+    T *a;
 
 #ifdef HAVE_AVX512
-    a=aligned_alloc(64, arr_size * long_size);
+    a=aligned_alloc(64, arr_size * elem_size);
 #else
-    a=calloc(arr_size, long_size);
+    a=calloc(arr_size, elem_size);
 #endif
 
-    if(NULL==a) {
+    if (a == NULL) {
         perror("Error allocating memory");
         exit(1);
     }
@@ -414,8 +423,8 @@ long *make_array(long *sum)
 void *thread_worker(void *arg)
 {
     unsigned long thread_id = (unsigned long)arg;
-    unsigned int long_size=sizeof(long);
-    unsigned long long array_bytes=arr_size*long_size;
+    unsigned int elem_size=sizeof(T);
+    unsigned long long array_bytes=arr_size*elem_size;
     unsigned long long t;
     unsigned long long const plain_start = thread_id * (arr_size / num_threads);
     unsigned long long const plain_stop = (thread_id + 1) * (arr_size / num_threads);
@@ -520,7 +529,7 @@ void sync_threads()
 
 /* actual benchmark */
 /* arr_size: number of type 'long' elements in test arrays
- * long_size: sizeof(long) cached
+ * elem_size: sizeof(T) cached
  * test_type: 0=use memcpy, 1=use plain copy loop (whatever GCC thinks best)
  *
  * return value: elapsed time in seconds
@@ -539,8 +548,8 @@ double worker()
     sync_threads();
 #else
 
-    unsigned int long_size=sizeof(long);
-    unsigned long long array_bytes=arr_size*long_size;
+    unsigned int elem_size=sizeof(T);
+    unsigned long long array_bytes=arr_size*elem_size;
     unsigned long long t;
     if(test_type==TEST_MEMCPY) { /* memcpy test */
         clock_gettime(CLOCK_MONOTONIC, &starttime);
@@ -590,9 +599,9 @@ double worker()
     } else if(test_type==TEST_READ_AVX512) {
         __m512i zmm0 = _mm512_setzero_epi32();
         __m512i zmm1;
-        long tmp = 0;
+        long long tmp = 0;
         uint8_t *src = (uint8_t*)arr_a;
-        const uint8_t *end = src + arr_size * sizeof(long);
+        const uint8_t *end = src + arr_size * sizeof(T);
         clock_gettime(CLOCK_MONOTONIC, &starttime);
         while (src < end) {
             zmm1 = _mm512_load_si512((const void *)src);
@@ -600,18 +609,18 @@ double worker()
             src += 64;
         }
         clock_gettime(CLOCK_MONOTONIC, &endtime);
-        tmp = (long)_mm512_reduce_add_epi64(zmm0);
+        tmp = (long long)_mm512_reduce_add_epi64(zmm0);
         if (sanity_check) {
             if (tmp != arr_a_sum) {
-                printf("expected: arr_a_sum == %12ld (%016lx)\n", arr_a_sum, arr_a_sum);
-                printf("output:  reduce_add == %12ld (%016lx)\n", tmp, tmp);
+                printf("expected: arr_a_sum == %12lld (%016llx)\n", arr_a_sum, arr_a_sum);
+                printf("output:  reduce_add == %12lld (%016llx)\n", tmp, tmp);
             }
             assert(tmp == arr_a_sum);
         }
     } else if(test_type==TEST_WRITE_AVX512) {
         const uint8_t *src = (uint8_t*)arr_b;
         uint8_t *dst = (uint8_t*)arr_b;
-        const uint8_t *end = dst + arr_size * sizeof(long);
+        const uint8_t *end = dst + arr_size * sizeof(T);
         __m512i zmm0 = _mm512_load_si512(src);
         clock_gettime(CLOCK_MONOTONIC, &starttime);
         while (dst < end) {
@@ -658,8 +667,8 @@ void printout(double te, double mt)
 
 int main(int argc, char **argv)
 {
-    unsigned int long_size=0;
-    double te, te_sum; /* time elapsed */
+    unsigned int elem_size=0;
+    double te; /* time elapsed */
     unsigned int i;
     int o; /* getopt options */
     unsigned long testno;
@@ -682,38 +691,38 @@ int main(int argc, char **argv)
     tests[6]=0;
     tests[7]=0;
 
-    while((o=getopt(argc, argv, "ha:b:c:qn:N:t:B:C")) != EOF) {
+    while((o=getopt(argc, argv, "b:ce:hn:qt:A:B:C:N:")) != EOF) {
         switch(o) {
             case 'h':
                 usage();
                 exit(1);
                 break;
 #ifdef NUMA
-            case 'a': /* NUMA node */
+            case 'A': /* NUMA node */
                 bitmask_a = numa_parse_nodestring(optarg);
                 break;
-            case 'b': /* NUMA node */
+            case 'B': /* NUMA node */
                 bitmask_b = numa_parse_nodestring(optarg);
                 break;
-            case 'c': /* NUMA node */
+            case 'C': /* NUMA node */
                 numa_node_cpu = strtoul(optarg, (char **)NULL, 10);
                 break;
 #else
-            case 'a':
-            case 'b':
-            case 'c':
+            case 'A':
+            case 'B':
+            case 'C':
                 errx(1, "This build of mbw has been compiled without NUMA support. Recompile with numa=1 to enable -a/-b/-c");
                 break;
 #endif
-            case 'n': /* no. loops */
+            case 'e': /* no. loops */
                 nr_loops=strtoul(optarg, (char **)NULL, 10);
                 break;
 #ifdef MULTITHREADED
-            case 'N': /* no. threads */
+            case 'n': /* no. threads */
                 num_threads=strtoul(optarg, (char **)NULL, 10);
                 break;
 #else
-            case 'N':
+            case 'n':
                 errx(1, "This build of mbw has been compiled without mulit-threading support. Recompile with pthread=1 to enable -N");
                 break;
 #endif
@@ -725,14 +734,14 @@ int main(int argc, char **argv)
                 }
                 tests[testno]=1;
                 break;
-            case 'B': /* block size in bytes*/
+            case 'b': /* block size in bytes*/
                 block_size=strtoull(optarg, (char **)NULL, 10);
                 if(0>=block_size) {
                     printf("Error: what block size do you mean?\n");
                     exit(1);
                 }
                 break;
-            case 'C':
+            case 'c':
                 sanity_check = 1;
                 break;
             case 'q': /* quiet */
@@ -773,30 +782,30 @@ int main(int argc, char **argv)
         errx(1, "-n 0 can only be specified if exactly one test is selected.");
     }
 
-    if(optind<argc) {
-        mt=strtoul(argv[optind], (char **)NULL, 10);
+    if (optind < argc) {
+        mt = strtoul(argv[optind], (char **)NULL, 10);
     } else {
         usage();
         errx(1, "mandatory array size argument is missing");
     }
 
-    if(0>=mt) {
+    if (mt <= 0) {
         usage();
         errx(1, "Invalid array size '%s'", argv[optind]);
     }
 
     /* ------------------------------------------------------ */
 
-    long_size=sizeof(long); /* the size of long on this platform */
-    arr_size=1024*1024/long_size*mt; /* how many longs then in one array? */
+    elem_size=sizeof(T); /* the size of an element on this platform */
+    arr_size=1024*1024/elem_size*mt; /* how many longs then in one array? */
 
-    if(arr_size*long_size < block_size) {
+    if(arr_size*elem_size < block_size) {
         printf("Error: array size larger than block size (%llu bytes)!\n", block_size);
         exit(1);
     }
 
     if(!quiet) {
-        printf("Long uses %d bytes. ", long_size);
+        printf(XSTR(T) " uses %d bytes. ", elem_size);
         if(tests[2]) {
             printf("Using %lld bytes as blocks for memcpy block copy test.\n", block_size);
         }
@@ -812,7 +821,7 @@ int main(int argc, char **argv)
 #endif
     if (tests[TEST_MEMCPY]+tests[TEST_PLAIN]+tests[TEST_MCBLOCK]+tests[TEST_AVX512]+tests[TEST_READ_PLAIN]+tests[TEST_READ_AVX512]) {
         if (!quiet) {
-            printf("Allocating %lld elements = %lld MiB of input memory.\n", arr_size, arr_size*long_size / 1024 / 1024);
+            printf("Allocating %lld elements = %lld MiB of input memory.\n", arr_size, arr_size*elem_size / 1024 / 1024);
         }
         arr_a=make_array(&arr_a_sum);
     }
@@ -825,7 +834,7 @@ int main(int argc, char **argv)
 #endif
     if (tests[TEST_MEMCPY]+tests[TEST_PLAIN]+tests[TEST_MCBLOCK]+tests[TEST_AVX512]+tests[TEST_WRITE_PLAIN]+tests[TEST_WRITE_AVX512]) {
         if (!quiet) {
-            printf("Allocating %lld elements = %lld MiB of output memory.\n", arr_size, arr_size*long_size / 1024 / 1024);
+            printf("Allocating %lld elements = %lld MiB of output memory.\n", arr_size, arr_size*elem_size / 1024 / 1024);
         }
         arr_b=make_array(NULL);
     }
@@ -887,7 +896,7 @@ int main(int argc, char **argv)
     }
     threads = calloc(num_threads, sizeof(pthread_t));
     if (sanity_check) {
-        partial_sum = calloc(num_threads, sizeof(long));
+        partial_sum = calloc(num_threads, sizeof(T));
     }
     for (i=0; i < num_threads; i++) {
         if (sanity_check) {
@@ -901,11 +910,9 @@ int main(int argc, char **argv)
 
     /* run all tests requested, the proper number of times */
     for(test_type=0; test_type<MAX_TESTS; test_type++) {
-        te_sum=0;
         if(tests[test_type]) {
             for (i=0; nr_loops==0 || i<nr_loops; i++) {
                 te=worker();
-                te_sum+=te;
                 if (test_type == TEST_MEMCPY) {
                     printf("[::] memcpy");
                 } else if (test_type == TEST_PLAIN) {
@@ -923,7 +930,7 @@ int main(int argc, char **argv)
                 } else if (test_type == TEST_WRITE_AVX512) {
                     printf("[::] write-avx512");
                 }
-                printf(" | block_size_B=%llu array_size_B=%llu ", block_size, arr_size*long_size);
+                printf(" | block_size_B=%llu array_size_B=%llu ", block_size, arr_size*elem_size);
 #ifdef MULTITHREADED
                 printf("n_threads=%ld ", num_threads);
 #else
@@ -948,13 +955,13 @@ int main(int argc, char **argv)
         }
     }
     if (sanity_check && (tests[TEST_READ_PLAIN] || tests[TEST_READ_AVX512])) {
-        long tmp = 0;
+        long long tmp = 0;
         for (i=0; i < num_threads; i++) {
             tmp += partial_sum[i];
         }
         if (tmp != arr_a_sum) {
-            printf("expected:  arr_a_sum == %12ld (%016lx)\n", arr_a_sum, arr_a_sum);
-            printf("output: sum(partial) == %12ld (%016lx)\n", tmp, tmp);
+            printf("expected:  arr_a_sum == %12lld (%016llx)\n", arr_a_sum, arr_a_sum);
+            printf("output: sum(partial) == %12lld (%016llx)\n", tmp, tmp);
         }
         assert(tmp == arr_a_sum);
     }
