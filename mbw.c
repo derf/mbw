@@ -355,9 +355,8 @@ void usage()
     printf("mbw memory benchmark v%s, https://git.finalrewind.org/derf/mbw\n", VERSION);
     printf("Usage: mbw [options] array_size_in_MiB\n");
     printf("Options:\n");
-    printf("	-n: number of runs per test (0 to run forever)\n");
-    printf("	-a: Don't display average\n");
-    printf("	-C: enable sanity checks\n");
+    printf("	-e: number of runs per test (0 to run forever)\n");
+    printf("	-c: enable sanity checks\n");
     printf("	-t%d: memcpy test\n", TEST_MEMCPY);
     printf("	-t%d: plain (b[i]=a[i] style) test\n", TEST_PLAIN);
     printf("	-t%d: memcpy test with fixed block size\n", TEST_MCBLOCK);
@@ -373,12 +372,12 @@ void usage()
     printf("	-b <size>: block size in bytes for -t2 (default: %d)\n", DEFAULT_BLOCK_SIZE);
     printf("	-q: quiet (print statistics only)\n");
 #ifdef MULTITHREADED
-    printf("    -N <n>: use <n> threads for benchmarks\n");
+    printf("    -n <n>: use <n> threads for benchmarks\n");
 #endif
 #ifdef NUMA
-    printf("	-a <node>: allocate source array on NUMA node\n");
-    printf("	-b <node>: allocate target array on NUMA node\n");
-    printf("	-c <node>: schedule task/threads on NUME node\n");
+    printf("	-A <node>: allocate source array on NUMA node\n");
+    printf("	-B <node>: allocate target array on NUMA node\n");
+    printf("	-C <node>: schedule task/threads on NUME node\n");
 #endif
     printf("(will then use two arrays, watch out for swapping)\n");
     printf("'Bandwidth' is amount of data copied over the time this operation took.\n");
@@ -779,7 +778,7 @@ int main(int argc, char **argv)
     }
 
     if( nr_loops==0 && ((tests[0]+tests[1]+tests[2]+tests[3]+tests[4]+tests[5]+tests[6]+tests[7]) != 1) ) {
-        errx(1, "-n 0 can only be specified if exactly one test is selected.");
+        errx(1, "-e 0 can only be specified if exactly one test is selected.");
     }
 
     if (optind < argc) {
