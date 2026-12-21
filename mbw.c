@@ -658,7 +658,8 @@ void printout(double te, double mt)
             printf("e_method=MCBLOCK ");
             break;
     }
-    printf("| data_MiB=%f time_s=%f throughput_MiBps=%f\n", mt, te, mt/te);
+    printf("data_MiB=%f ", mt);
+    printf("| time_s=%f throughput_MiBps=%f\n", mt, te, mt/te);
     return;
 }
 
